@@ -1,0 +1,32 @@
+# awdeck
+
+> An outline becomes a narrated video -- and the file says which voice really spoke it.
+
+A rendered video looks identical whether a neural voice plane narrated it or a 2010-era desktop speech synthesiser did, so the artifact cannot be audited by looking at it. Measured 2026-09-19: one long-job transport failure was read as "the fleet is down", the render silently fell back to Windows SAPI, and the only thing that caught it was the owner listening to six minutes of it. Separately, the voice service accepts a `voice` parameter and serves en-GB-SoniaNeural whatever you ask for, so even the non-degraded path was not the voice chosen.
+
+## Install
+
+```
+pip install awdeck
+```
+
+## Use it in 30 seconds
+
+Turn a JSON outline into a narrated MP4, and read back which voice actually spoke it.
+
+## Composes with
+
+- [awvoice](https://aitherium.github.io/awvoice/) — Hear and speak — transcribe audio, synthesize a voice.
+- [awsh](https://aitherium.github.io/awsh/) — Your terminal answers you -- type a question where a command would go.
+- [awdk](https://aitherium.github.io/awdk/) — Build AI agent fleets — 3 lines, any backend, local or cloud.
+- [mediaforge](https://aitherium.github.io/mediaforge/) — The creative studio — search the boards, render scenes, keep the character.
+- [awrtifact](https://aitherium.github.io/awrtifact/) — Deliberately chunk artifacts into GitHub release assets — the productized aitherkvcache mirror lane.
+- [awmusic](https://aitherium.github.io/awmusic/) — Sovereign audio deck — compose tracks locally, browse your library, and publish signed shares with zero external dependencies.
+
+## Where it lives
+
+- Repo: https://github.com/Aitherium/awdeck
+- Docs: https://aitherium.github.io/awdeck/
+- Manifest (keys + the one-line adoption story): https://aitherium.github.io/awdeck/aither-manifest.json
+
+Everything Aitherium, in one file for agents: https://aitherium.com/llms.txt

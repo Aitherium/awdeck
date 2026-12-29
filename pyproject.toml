@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "awdeck"
+version = "0.1.1"
+description = "Aither World Deck - turn a slides outline into a narrated video, and record which voice actually spoke it."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Aitherium", email = "hello@aitherium.com" }]
+dependencies = ["pillow>=10.0"]
+
+[project.scripts]
+awdeck = "awdeck.cli:main"
+
+[project.urls]
+Homepage = "https://aitherium.github.io/awdeck/"
+Repository = "https://github.com/Aitherium/awdeck"
+Documentation = "https://aitherium.github.io/awdeck/"
+Issues = "https://github.com/Aitherium/awdeck/issues"
+
+[tool.setuptools.packages.find]
+include = ["awdeck*"]
