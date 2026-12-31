@@ -70,13 +70,22 @@ def tts_url(environment: dict[str, str] | None = None) -> str | None:
     return env.get("AWVOICE_TTS_URL") or None
 
 
+def _is_http_url(url: str | None) -> bool:
+    if not url:
+        return False
+    from urllib.parse import urlparse
+
+    parsed = urlparse(url.strip())
+    return parsed.scheme in ("http", "https") and bool(parsed.netloc)
+
+
 def probe_plane(url: str | None, timeout: float = DEFAULT_PROBE_TIMEOUT) -> bool:
     """Is the voice plane answering RIGHT NOW?
 
     Deliberately cheap and deliberately separate from synthesis: the failure we
     are guarding against is concluding "unreachable" from an unrelated error.
     """
-    if not url:
+    if not _is_http_url(url):
         return False
     try:
         req = urllib.request.Request(url, method="OPTIONS")
@@ -101,29 +110,43 @@ def _synthesize_plane(text: str, out: Path, voice: str, url: str | None = None) 
     for, so the only way to know what you got is to read it back.
     """
     import base64  # noqa: PLC0415
+    import binascii  # noqa: PLC0415
     import json  # noqa: PLC0415
 
     url = url or tts_url()
+    if not _is_http_url(url):
+        raise RuntimeError(f"voice plane URL must be http(s), got {url!r}")
     payload = json.dumps({
         "text": text,
         "voice": voice,
         "format": "mp3",
         "return_base64": True,
     }).encode("utf-8")
-    req = urllib.request.Request(
-        url, data=payload, headers={"Content-Type": "application/json"}, method="POST"
-    )
+    headers = {"Content-Type": "application/json"}
+    api_key = (os.environ.get("AWVOICE_API_KEY") or "").strip()
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    req = urllib.request.Request(url, data=payload, headers=headers, method="POST")
     with urllib.request.urlopen(req, timeout=120) as resp:
-        body = json.loads(resp.read().decode("utf-8"))
-    if not body.get("success"):
-        raise RuntimeError(f"voice plane refused: {body.get('error')!r}")
+        raw = resp.read().decode("utf-8", errors="replace")
+    try:
+        body = json.loads(raw)
+    except ValueError as exc:
+        raise RuntimeError(f"voice plane returned invalid JSON: {exc}") from exc
+    if not isinstance(body, dict) or not body.get("success"):
+        err = body.get("error") if isinstance(body, dict) else "non-object response"
+        raise RuntimeError(f"voice plane refused: {err!r}")
     b64 = body.get("audio_base64")
     if not b64:
         raise RuntimeError(
             "voice plane returned no audio_base64 — it answered with a path "
             f"({body.get('audio_path')!r}) this process cannot read"
         )
-    out.write_bytes(base64.b64decode(b64))
+    try:
+        audio_bytes = base64.b64decode(b64, validate=True)
+    except (binascii.Error, ValueError, TypeError) as exc:
+        raise RuntimeError(f"voice plane returned invalid audio_base64: {exc}") from exc
+    out.write_bytes(audio_bytes)
     return body.get("voice") or voice
 
 
@@ -134,13 +157,15 @@ def _synthesize_local(text: str, out: Path, voice: str) -> None:
     script = (
         "Add-Type -AssemblyName System.Speech; "
         "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
-        f"$s.SetOutputToWaveFile('{out}'); "
+        "$s.SetOutputToWaveFile($env:AWDECK_OUT_PATH); "
         "$s.Speak([Console]::In.ReadToEnd()); "
         "$s.Dispose()"
     )
+    env = {**os.environ, "AWDECK_OUT_PATH": str(out)}
     subprocess.run(
         ["powershell", "-NoProfile", "-Command", script],
         input=text.encode("utf-8"),
+        env=env,
         check=True,
     )
 

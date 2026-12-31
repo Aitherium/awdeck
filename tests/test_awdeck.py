@@ -15,9 +15,9 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from awdeck import narrate  # noqa: E402
-from awdeck.narrate import FALLBACK, PLANE, NarrationPath, synthesize  # noqa: E402
-from awdeck.render import render_frame  # noqa: E402
+from awdeck import narrate
+from awdeck.narrate import FALLBACK, PLANE, NarrationPath, synthesize
+from awdeck.render import _audio_seconds, _concat_line, _font_path, render_frame
 
 
 class TestNarrationPath:
@@ -54,12 +54,12 @@ class TestFailClosed:
         monkeypatch.setattr(narrate, "tts_url", lambda env=None: "http://voice/synthesize")
         monkeypatch.setattr(narrate, "probe_plane", lambda url, timeout=4.0: True)
 
-        def boom(text, out, voice):
+        def boom(text, out, voice, url=None):
             raise RuntimeError("stream closed")
 
         monkeypatch.setattr(narrate, "_synthesize_plane", boom)
 
-        with pytest.raises(RuntimeError, match="Refusing to silently downgrade"):
+        with pytest.raises(RuntimeError, match="stream closed.*Refusing to silently downgrade"):
             synthesize("hello", tmp_path / "a.mp3", allow_fallback=False)
 
     def test_refuses_when_plane_unreachable_and_no_fallback(self, tmp_path, monkeypatch):
@@ -132,10 +132,33 @@ class TestPlaneSynthesis:
         assert served == "en-GB-SoniaNeural"
         assert out.read_bytes() == b"ID3audio"
 
+    def test_rejects_non_http_url_and_bad_base64(self, tmp_path, monkeypatch):
+        import io
+        import urllib.request
+
+        with pytest.raises(RuntimeError, match="must be http"):
+            narrate._synthesize_plane("hi", tmp_path / "a.mp3", "onyx", url="file:///etc/passwd")
+
+        bad = json.dumps({"success": True, "audio_base64": "!!!not-base64!!!"}).encode()
+
+        class Resp(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: Resp(bad))
+        with pytest.raises(RuntimeError, match="invalid audio_base64"):
+            narrate._synthesize_plane("hi", tmp_path / "a.mp3", "onyx", url="http://voice/tts")
+
 
 class TestProbe:
     def test_no_url_is_not_reachable(self):
         assert narrate.probe_plane(None) is False
+
+    def test_file_url_is_never_probed(self):
+        assert narrate.probe_plane("file:///etc/passwd") is False
 
     def test_a_4xx_counts_as_reachable(self, monkeypatch):
         """Something answered. That is the distinction the incident turned on."""
@@ -205,7 +228,40 @@ class TestAggregate:
         assert aggregate([]) == {}
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="frame fonts are Windows Segoe UI")
+class TestRenderHelpers:
+    def test_concat_line_escapes_single_quotes_and_rejects_newlines(self):
+        got = _concat_line(Path("/tmp/dave's talk/s00.mp4"))
+        assert got == "file '/tmp/dave'\\''s talk/s00.mp4'\n"
+        with pytest.raises(ValueError, match="newlines"):
+            _concat_line(Path("/tmp/bad\npath/s00.mp4"))
+
+    def test_audio_seconds_detects_wav_magic_bytes_with_mp3_suffix(self, tmp_path):
+        import wave
+
+        p = tmp_path / "fallback.mp3"
+        with wave.open(str(p), "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(8000)
+            w.writeframes(b"\x00\x00" * 4000)
+        assert _audio_seconds(p) == pytest.approx(0.5)
+
+    def test_dynamic_font_dir_env_is_honored(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("AWDECK_FONT_DIR", str(tmp_path))
+        with pytest.raises(RuntimeError, match=str(tmp_path)):
+            _font_path("bold")
+
+
+def _has_system_fonts() -> bool:
+    try:
+        for k in ("bold", "body", "italic"):
+            _font_path(k)
+        return True
+    except RuntimeError:
+        return False
+
+
+@pytest.mark.skipif(not _has_system_fonts(), reason="no TrueType system fonts installed")
 class TestFrames:
     @pytest.mark.parametrize("slide", [
         {"layout": "title", "title": "T", "subtitle": "s"},

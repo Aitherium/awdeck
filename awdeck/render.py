@@ -29,17 +29,13 @@ ACCENT = (79, 142, 247)
 # hardcoded C:/Windows/Fonts and the frame tests skipped on non-win32, so a
 # brick advertised as pip-installable would have raised OSError on the first
 # slide for every Linux and macOS user, with CI structurally unable to see it.
-_FONT_DIRS = (
-    (Path(os.environ["AWDECK_FONT_DIR"]),)
-    if os.environ.get("AWDECK_FONT_DIR")
-    else (
-        Path("C:/Windows/Fonts"),
-        Path("/usr/share/fonts"),
-        Path("/usr/local/share/fonts"),
-        Path.home() / ".fonts",
-        Path("/Library/Fonts"),
-        Path("/System/Library/Fonts"),
-    )
+_DEFAULT_FONT_DIRS = (
+    Path("C:/Windows/Fonts"),
+    Path("/usr/share/fonts"),
+    Path("/usr/local/share/fonts"),
+    Path.home() / ".fonts",
+    Path("/Library/Fonts"),
+    Path("/System/Library/Fonts"),
 )
 _FONT_CANDIDATES = {
     "bold": ["segoeuib.ttf", "DejaVuSans-Bold.ttf", "LiberationSans-Bold.ttf", "Arial Bold.ttf"],
@@ -53,10 +49,17 @@ _FONT_CANDIDATES = {
 }
 
 
+def _font_dirs(override: str = "") -> tuple[Path, ...]:
+    if override:
+        return (Path(override),)
+    return _DEFAULT_FONT_DIRS
+
+
 @lru_cache(maxsize=None)
-def _font_path(kind: str) -> str:
+def _font_path_for(kind: str, override: str) -> str:
+    dirs = _font_dirs(override)
     for name in _FONT_CANDIDATES[kind]:
-        for d in _FONT_DIRS:
+        for d in dirs:
             hit = d / name
             if hit.exists():
                 return str(hit)
@@ -67,9 +70,13 @@ def _font_path(kind: str) -> str:
                     return str(found)
     raise RuntimeError(
         f"awdeck: no {kind} font found. Tried {_FONT_CANDIDATES[kind]} under "
-        f"{[str(d) for d in _FONT_DIRS]}. Set AWDECK_FONT_DIR to a directory "
+        f"{[str(d) for d in dirs]}. Set AWDECK_FONT_DIR to a directory "
         "containing a TrueType face."
     )
+
+
+def _font_path(kind: str) -> str:
+    return _font_path_for(kind, os.environ.get("AWDECK_FONT_DIR") or "")
 
 
 def _font(kind: str, size: int) -> ImageFont.FreeTypeFont:
@@ -94,7 +101,7 @@ def _wrap(draw, text: str, fnt, max_w: int) -> list[str]:
 
 def _draw_title(d, slide) -> None:
     fnt = _font("bold", 86)
-    lines = _wrap(d, slide["title"], fnt, W - 320)
+    lines = _wrap(d, str(slide.get("title", "")), fnt, W - 320)
     y = H // 2 - (len(lines) * 104) // 2 - 40
     for ln in lines:
         d.text(((W - d.textlength(ln, font=fnt)) / 2, y), ln, font=fnt, fill=FG)
@@ -102,7 +109,7 @@ def _draw_title(d, slide) -> None:
     d.rectangle([W // 2 - 90, y + 26, W // 2 + 90, y + 32], fill=ACCENT)
     if slide.get("subtitle"):
         sf = _font("body", 40)
-        for ln in _wrap(d, slide["subtitle"], sf, W - 480):
+        for ln in _wrap(d, str(slide["subtitle"]), sf, W - 480):
             d.text(((W - d.textlength(ln, font=sf)) / 2, y + 78), ln, font=sf, fill=DIM)
             y += 54
 
@@ -110,7 +117,7 @@ def _draw_title(d, slide) -> None:
 def _draw_bullets(d, slide) -> None:
     tf = _font("bold", 64)
     x0, y = 150, 150
-    for ln in _wrap(d, slide["title"], tf, W - 300):
+    for ln in _wrap(d, str(slide.get("title", "")), tf, W - 300):
         d.text((x0, y), ln, font=tf, fill=FG)
         y += 78
     d.rectangle([x0, y + 16, x0 + 130, y + 23], fill=ACCENT)
@@ -121,7 +128,7 @@ def _draw_bullets(d, slide) -> None:
     gap = 96 if len(bullets) <= 5 else 84
     for b in bullets:
         d.ellipse([x0 + 6, y + 20, x0 + 24, y + 38], fill=ACCENT)
-        for i, ln in enumerate(_wrap(d, b, bf, W - 420)):
+        for i, ln in enumerate(_wrap(d, str(b), bf, W - 420)):
             d.text((x0 + 56, y), ln, font=bf, fill=FG if i == 0 else DIM)
             y += 56
         y += gap - 56
@@ -130,12 +137,12 @@ def _draw_bullets(d, slide) -> None:
 def _draw_quote(d, slide) -> None:
     d.rectangle([150, 300, 162, H - 300], fill=ACCENT)
     qf = _font("italic", 62)
-    lines = _wrap(d, slide["quote"], qf, W - 480)
+    lines = _wrap(d, str(slide.get("quote", "")), qf, W - 480)
     y = H // 2 - (len(lines) * 84) // 2 - 30
     for ln in lines:
         d.text((220, y), ln, font=qf, fill=FG)
         y += 84
-    d.text((220, y + 40), slide.get("title", ""), font=_font("body", 36), fill=DIM)
+    d.text((220, y + 40), str(slide.get("title", "")), font=_font("body", 36), fill=DIM)
 
 
 _LAYOUTS = {"title": _draw_title, "quote": _draw_quote, "bullets": _draw_bullets}
@@ -148,8 +155,19 @@ def render_frame(slide: dict, path: Path) -> None:
     img.save(path)
 
 
-def _audio_seconds(path: Path) -> float:
+def _is_wav_file(path: Path) -> bool:
     if path.suffix.lower() == ".wav":
+        return True
+    try:
+        with path.open("rb") as fh:
+            head = fh.read(12)
+        return len(head) == 12 and head[:4] == b"RIFF" and head[8:12] == b"WAVE"
+    except OSError:
+        return False
+
+
+def _audio_seconds(path: Path) -> float:
+    if _is_wav_file(path):
         with wave.open(str(path), "rb") as w:
             return w.getnframes() / float(w.getframerate())
     out = subprocess.run(
@@ -167,7 +185,10 @@ def _concat_line(p: Path) -> str:
     containing one (`/out/dave's talk/`) silently truncates into a different
     filename. The escape is: close, emit an escaped quote, reopen.
     """
-    escaped = p.as_posix().replace("'", "'\\''")
+    raw = p.as_posix()
+    if "\n" in raw or "\r" in raw:
+        raise ValueError(f"awdeck: concat path cannot contain newlines: {raw!r}")
+    escaped = raw.replace("'", "'\\''")
     return f"file '{escaped}'\n"
 
 
@@ -210,6 +231,8 @@ def render(
         raise RuntimeError("ffmpeg not found on PATH")
 
     slides = json.loads(slides_path.read_text(encoding="utf-8"))
+    if not isinstance(slides, list) or not slides:
+        raise RuntimeError("slides outline must be a non-empty JSON list")
     work = workdir or out_path.parent / f".{out_path.stem}-work"
     work.mkdir(parents=True, exist_ok=True)
 
@@ -244,7 +267,7 @@ def render(
         clips.append(clip)
 
     listing = work / "concat.txt"
-    listing.write_text("".join(f"file '{c.as_posix()}'\n" for c in clips), encoding="utf-8")
+    listing.write_text("".join(_concat_line(c) for c in clips), encoding="utf-8")
     subprocess.run(
         ["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0",
          "-i", str(listing), "-c", "copy", str(out_path)],
