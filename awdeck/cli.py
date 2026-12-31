@@ -27,14 +27,14 @@ def _self_test() -> int:
             _n.tts_url = lambda env=None: "http://voice/synthesize"
             _n.probe_plane = lambda url, timeout=4.0: True
 
-            def _boom(text, o, v):
+            def _boom(text, o, v, url=None):
                 raise RuntimeError("stream closed")
 
             _n._synthesize_plane = _boom
             try:
                 _n.synthesize("x", out, allow_fallback=False)
             except RuntimeError as exc:
-                if "Refusing to silently downgrade" not in str(exc):
+                if "Refusing to silently downgrade" not in str(exc) or "stream closed" not in str(exc):
                     failures.append(f"arm 1: wrong error: {exc}")
             else:
                 failures.append("arm 1: a silent downgrade was ALLOWED")
